@@ -1,0 +1,17 @@
+# Dependencies
+/node_modules
+/dist
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment
+.env
+.env.local       # ¡Crucial! Contiene tus claves de Firebase.
+.env.*.local
+
+# Vite
+.vite/
