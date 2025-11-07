@@ -1,7 +1,11 @@
+// src/components/BookingForm.jsx
 import React, { useState, useEffect } from 'react';
 import './BookingForm.css';
 import { db } from '../firebase/config';
-import { collection, getDocs, addDoc, query, where } from 'firebase/firestore'; // <-- Importamos métodos clave de Firestore
+import { collection, getDocs, addDoc, query, where } from 'firebase/firestore'; 
+
+const RENDER_PUBLIC_URL = import.meta.env.VITE_API_URL;
+// ------------------------------------------------
 
 // --- DATOS DE LA PYME ---
 const availableServices = [
@@ -17,17 +21,18 @@ const availableTimes = [
 // -----------------------
 
 const BookingForm = () => {
-  // ... [El estado (useState) se mantiene igual] ...
+  // Estado para las 4 variables clave
   const [selectedService, setSelectedService] = useState('');
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedTime, setSelectedTime] = useState('');
+  const [clientEmail, setClientEmail] = useState(''); // <-- Nuevo estado para el Email
+
+  // Estado para UI y Disponibilidad
   const [statusMessage, setStatusMessage] = useState({ type: '', text: '' });
   const [filteredTimes, setFilteredTimes] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingTimes, setIsLoadingTimes] = useState(false);
-  const [clientEmail, setClientEmail] = useState('');
 
-  // Función para obtener las reservas del día y servicio seleccionado
   const fetchAvailableTimes = async () => {
     if (!selectedDate || !selectedService) {
       setFilteredTimes([]);
@@ -35,30 +40,25 @@ const BookingForm = () => {
     }
 
     setIsLoadingTimes(true);
-    setFilteredTimes([]); // Limpiamos para mostrar carga
-    setSelectedTime(''); // Reiniciamos la hora
+    setFilteredTimes([]); 
+    setSelectedTime(''); 
 
     try {
-      // Crear una consulta para buscar reservas que coincidan con la fecha Y el servicio
       const q = query(
-        collection(db, 'bookings'), // La colección se llamará 'bookings'
+        collection(db, 'bookings'),
         where('date', '==', selectedDate),
         where('service', '==', selectedService)
       );
 
       const querySnapshot = await getDocs(q);
       const occupiedTimes = [];
-
       querySnapshot.forEach((doc) => {
-        // Obtenemos solo el campo 'time' de la reserva
         occupiedTimes.push(doc.data().time);
       });
 
-      // Filtramos los horarios disponibles
       const available = availableTimes.filter(
         (time) => !occupiedTimes.includes(time)
       );
-
       setFilteredTimes(available);
 
     } catch (error) {
@@ -70,18 +70,26 @@ const BookingForm = () => {
     }
   };
 
-  // Efecto para llamar a la función de obtención de disponibilidad cuando cambian fecha/servicio
   useEffect(() => {
     fetchAvailableTimes();
-  }, [selectedDate, selectedService]); // Dependencias: fecha y servicio
+  }, [selectedDate, selectedService]); 
+
+  // Función para obtener la fecha mínima (Hoy)
+  const getMinDate = () => {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
 
 
   // Handler para la RESERVA REAL
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!selectedService || !selectedDate || !selectedTime) {
-      setStatusMessage({ type: 'error', text: 'Por favor, completa todas las selecciones.' });
+    if (!selectedService || !selectedDate || !selectedTime || !clientEmail) { // <-- Validación de Email
+      setStatusMessage({ type: 'error', text: 'Por favor, completa todas las selecciones y tu email.' });
       return;
     }
 
@@ -89,17 +97,15 @@ const BookingForm = () => {
     setStatusMessage({ type: '', text: '' });
 
     try {
-      // Estructura del objeto de la reserva
       const bookingData = {
         service: selectedService,
         date: selectedDate,
         time: selectedTime,
-        // En un proyecto real, se añadirían: nombreCliente, emailCliente, telefono, timestamp...
+        clientEmail: clientEmail, // <-- GUARDAMOS el email en Firestore
         createdAt: new Date().toISOString(),
       };
 
-      // 1. Verificar si la hora se ocupó justo antes de enviar (Doble check)
-      // Esto es una simplificación de seguridad, pero ayuda a evitar reservas simultáneas.
+      // 1. Doble Check de Disponibilidad antes de escribir
       const qCheck = query(
         collection(db, 'bookings'),
         where('date', '==', selectedDate),
@@ -115,21 +121,46 @@ const BookingForm = () => {
       // 2. ENVIAR A FIRESTORE
       await addDoc(collection(db, 'bookings'), bookingData);
 
-      // Simular el envío de email de confirmación (Paso 8: Nodemailer)
-
-      setStatusMessage({
-        type: 'success',
-        text: `✅ ¡Reserva confirmada! Guardada en Firestore. Te esperamos el ${selectedDate} a las ${selectedTime}.`,
+      // 3. LLAMAR AL BACK-END PARA ENVIAR EL CORREO
+      const serviceName = availableServices.find(s => s.id === selectedService)?.name;
+      
+      const emailResponse = await fetch(`${RENDER_PUBLIC_URL}/api/send-confirmation`, {
+          method: 'POST',
+          headers: {
+              'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+              date: selectedDate,
+              time: selectedTime,
+              serviceName: serviceName,
+              clientEmail: clientEmail,
+          }),
       });
 
-      // Limpiar el formulario y forzar la recarga de disponibilidad
+      const emailResult = await emailResponse.json();
+
+      // 4. Mostrar mensaje de éxito (o error de email)
+      if (emailResult.success) {
+          setStatusMessage({
+              type: 'success',
+              text: `✅ ¡Reserva confirmada! Recibirás un correo en ${clientEmail}.`,
+          });
+      } else {
+          // Reserva guardada en Firestore, pero falló el email
+          setStatusMessage({
+              type: 'error',
+              text: `⚠️ Reserva guardada, pero el envío de correo falló. Verifica las credenciales de la PyME.`,
+          });
+      }
+
+      // Limpiar el formulario
       setSelectedService('');
       setSelectedDate('');
       setSelectedTime('');
-      // fetchAvailableTimes se ejecutará debido al cambio de estado, limpiando los horarios
+      setClientEmail('');
 
     } catch (error) {
-      console.error("Error al guardar reserva:", error);
+      console.error("Error al procesar reserva:", error);
       const msg = error.message.includes('reservado')
         ? error.message
         : 'Hubo un error al procesar tu reserva. Intenta de nuevo.';
@@ -139,16 +170,6 @@ const BookingForm = () => {
     }
   };
 
-  // Función para obtener la fecha mínima (Hoy)
-  const getMinDate = () => {
-    // ... [La lógica de getMinDate() se mantiene igual] ...
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, '0');
-    const day = String(today.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-
 
   return (
     <div className="booking-card">
@@ -156,7 +177,6 @@ const BookingForm = () => {
       <p>Selecciona tu servicio, fecha y hora.</p>
 
       <form onSubmit={handleSubmit}>
-        {/* Los campos de Servicio y Fecha se mantienen iguales */}
 
         {/* Campo 1: Servicio */}
         <div className="form-group">
@@ -194,7 +214,7 @@ const BookingForm = () => {
           />
         </div>
 
-        {/* Campo 3: Email del Cliente (NUEVO CAMPO) */}
+        {/* Campo 3: Email del Cliente */}
         <div className="form-group">
           <label htmlFor="email">Tu Email de Contacto:</label>
           <input
@@ -208,7 +228,7 @@ const BookingForm = () => {
           />
         </div>
 
-        {/* Campo 3: Hora */}
+        {/* Campo 4: Hora Disponible */}
         <div className="form-group">
           <label htmlFor="time">Hora Disponible:</label>
           <select
